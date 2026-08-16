@@ -1,0 +1,51 @@
+# electron-builder configuration for the dsh desktop shell.
+#
+# The app to package is desktop/ (its own package.json with main: main.js).
+#
+# Icon separation (important):
+#   - You edit the SOURCE icon at desktop/icon.png (never touched by the build).
+#   - scripts/build-exe.mjs copies it to build/icon.png (the build resources
+#     dir) right before packaging, so electron-builder only writes inside
+#     build/ and can never overwrite your source icon.
+#
+# Build:  npm run build:exe
+#   (sets ELECTRON_BUILDER_BINARIES_MIRROR / ELECTRON_MIRROR behind a firewall)
+
+appId: com.deepseek.dsh-desktop
+productName: Lei-DeepSeek Harness
+electronVersion: 43.4.0
+
+directories:
+  app: desktop
+  output: dist
+  buildResources: build
+
+files:
+  - main.js
+  - preload.js
+  - splash.html
+  - core.js
+  - icon.js
+  - package.json
+  - icon.png
+
+asar: true
+
+# The splash window loads assets/logo.svg via `../assets/logo.svg` (from
+# splash.html inside the app.asar this resolves to <resources>/assets/logo.svg),
+# so the logo must ship as an extra resource — it is not part of the app dir.
+extraResources:
+  - from: assets/logo.svg
+    to: assets/logo.svg
+
+win:
+  target:
+    - target: portable
+      arch: [x64]
+  icon: build/icon.png
+
+portable:
+  artifactName: Lei-DeepSeek-Harness-${version}.exe
+
+# The packaged shell auto-starts `dsh web` (hidden) when the local service is
+# not running; it never ships dsh itself. See README for the trust model.

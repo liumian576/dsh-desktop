@@ -1,0 +1,8 @@
+{
+  "name": "dsh-desktop-app",
+  "description": "Desktop shell for the DeepSeek Harness Web GUI — a chromeless Electron window embedding the dsh web interface. Internal details (the local URL and the dsh web command) are never shown to the user.",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.js",
+  "license": "Apache-2.0"
+}
