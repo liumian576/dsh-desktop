@@ -348,7 +348,9 @@ async function boot(opts) {
     booting = false
     return
   }
-  const result = await ensureServer(currentOrigin, opts.profile)
+  const result = await ensureServer(currentOrigin, opts.profile, (message) => {
+    sendSplash('dsh-desktop:splash-message', message)
+  })
   if (result.ready) {
     booting = false
     if (result.started) adoptServer(result)

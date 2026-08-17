@@ -57,7 +57,7 @@ function normalizeOrigin(raw) {
 }
 
 /** True when the origin answers HTTP 200-399 on `/`. */
-function probe(url, timeoutMs = 1000) {
+function probe(url, timeoutMs = 2000) {
   return new Promise((resolve) => {
     let settled = false
     const finish = (ok) => {
@@ -226,11 +226,15 @@ function killPortListener(port) {
 /**
  * Make sure the web service answers on `origin`; start `dsh web` hidden when
  * it does not, and poll until it is ready (or a deadline passes).
+ * @param origin - target origin.
+ * @param profile - the active web profile.
+ * @param onProgress - optional callback for wait progress (pure JS, no
+ *   electron dependency — the caller renders it, e.g. into the splash).
  * @returns {Promise<{ready: boolean, started: boolean, child?: object, reason?: string}>}
  *   `child` is the spawned `dsh web` process when this call started it
  *   (started === true) — the caller owns its lifecycle (see killProcessTree).
  */
-async function ensureServer(origin, profile) {
+async function ensureServer(origin, profile, onProgress) {
   const root = `${origin}/`
   if (await probe(root)) return { ready: true, started: false }
   let port
@@ -248,11 +252,19 @@ async function ensureServer(origin, profile) {
   child.once('error', () => {
     exited = true
   })
-  const deadline = Date.now() + 30000
+  // Cold `dsh web` starts (first boot after a reboot, heavy plugin tree) can
+  // take well over a minute — be generous (150 s) and report progress.
+  const startedAt = Date.now()
+  const deadline = startedAt + 150000
+  let lastProgress = 0
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 600))
     if (await probe(root)) return { ready: true, started: true, child }
     if (exited) break
+    if (onProgress && Date.now() - lastProgress > 4000) {
+      lastProgress = Date.now()
+      onProgress(`正在启动 dsh web 服务…（${Math.round((Date.now() - startedAt) / 1000)}s）`)
+    }
   }
   return { ready: false, started: true, reason: exited ? 'exited' : 'timeout', child }
 }
