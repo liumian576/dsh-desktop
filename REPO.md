@@ -34,8 +34,8 @@ npx @deepseek-ai/dsh web
 npx 方式下 `dsh` **不在 PATH**，exe 自动拉起服务时需要显式指定 CLI 入口：
 
 ```powershell
-# 指向 dsh 的 bin 入口（路径按你实际的全局包位置调整）
-$env:DSH_BIN  = "D:\nodejs\npm_global\node_modules\@deepseek-ai\dsh\lib\bin.js"
+# 指向 dsh 的 bin 入口（自动定位全局 dsh 包位置）
+$env:DSH_BIN  = (Join-Path (npm root -g) "@deepseek-ai\dsh\lib\bin.js")
 $env:DSH_NODE = "node"
 # 然后运行 exe
 .\dist\Lei-DeepSeek-Harness-0.1.0.exe
