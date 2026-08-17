@@ -79,7 +79,19 @@ function probe(url, timeoutMs = 1000) {
 }
 
 /**
- * Start `dsh web` as a detached, console-less child.
+ * Start `dsh web` as a console-less child.
+ *
+ * Windows: `detached` must stay OFF. With `detached: true` Windows allocates
+ * the child its own console window, and `windowsHide: true` does not suppress
+ * it (verified on Windows 11 — a visible cmd/terminal window pops up next to
+ * the desktop app). With `detached: false` + `windowsHide: true`
+ * (CREATE_NO_WINDOW) no console window ever appears. The child is tracked by
+ * the caller and killed when the app exits (see killProcessTree).
+ *
+ * POSIX: `detached: true` (setsid) is kept — it detaches the child into its
+ * own process group (no console concept there), which also lets
+ * killProcessTree signal the whole group with a negative pid.
+ *
  * @param profile - the active web profile (default "web").
  * @param port - the port to bind (default the target origin's port).
  * @returns the child, or null when spawning failed.
@@ -88,17 +100,18 @@ function startDshWeb(profile, port) {
   const parts = profile && profile !== 'web' ? ['--profile', profile] : ['web']
   if (port !== undefined && port !== 3080) parts.push('--port', String(port))
   const bin = process.env.DSH_BIN
+  const win32 = process.platform === 'win32'
   try {
     const child = bin
       ? spawn(process.env.DSH_NODE || 'node', [bin, ...parts], {
-          detached: true,
+          detached: !win32,
           stdio: 'ignore',
           windowsHide: true,
           env: { ...process.env },
         })
       : spawn(`dsh ${parts.join(' ')}`, {
           shell: true,
-          detached: true,
+          detached: !win32,
           stdio: 'ignore',
           windowsHide: true,
           env: { ...process.env },
@@ -111,9 +124,111 @@ function startDshWeb(profile, port) {
 }
 
 /**
+ * Terminate a `dsh web` child and its whole descendant tree, best effort.
+ *
+ * Windows: the child is the `cmd.exe` wrapper (shell: true), so killing it
+ * alone would orphan the real server. Two stages:
+ *   1. `taskkill /pid <pid> /t /f` — kills the wrapper and its descendants;
+ *   2. when a `port` is given, anything still listening on it is terminated
+ *      directly (the real `dsh web` node process), covering environments
+ *      where the tree walk is restricted.
+ * POSIX: the child leads its own process group (detached), so a negative pid
+ * signals the whole group; SIGTERM first, SIGKILL after a short grace.
+ *
+ * @param child - the child returned by startDshWeb.
+ * @param port - optional server port; anything still listening on it is also
+ *   terminated (Windows only).
+ * @returns a promise that resolves when termination was attempted.
+ */
+function killProcessTree(child, port) {
+  return new Promise((resolve) => {
+    if (child === null || typeof child.pid !== 'number') {
+      resolve()
+      return
+    }
+    const pid = child.pid
+    if (process.platform === 'win32') {
+      let settled = false
+      const finish = () => {
+        if (!settled) {
+          settled = true
+          resolve()
+        }
+      }
+      const killer = spawn('taskkill', ['/pid', String(pid), '/t', '/f'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      })
+      killer.once('exit', () => {})
+      killer.once('error', () => {})
+      // Give taskkill a moment, then terminate the wrapper directly and, if a
+      // port is known, whatever still listens on it (the real server).
+      setTimeout(() => {
+        try {
+          child.kill()
+        } catch { /* already gone */ }
+        if (port !== undefined) {
+          killPortListener(port).then(finish)
+        } else {
+          finish()
+        }
+      }, 1200)
+    } else {
+      try {
+        process.kill(-pid, 'SIGTERM')
+      } catch { /* already gone */ }
+      setTimeout(() => {
+        try {
+          process.kill(-pid, 'SIGKILL')
+        } catch { /* already gone */ }
+        resolve()
+      }, 500)
+    }
+  })
+}
+
+/**
+ * Terminate every process listening on `port` (Windows). Used as the last
+ * resort when killing the wrapper tree did not stop the server.
+ * @returns a promise resolving after the lookup/termination attempt.
+ */
+function killPortListener(port) {
+  return new Promise((resolve) => {
+    let net
+    try {
+      net = spawn('netstat', ['-ano'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+    } catch {
+      resolve()
+      return
+    }
+    let out = ''
+    net.stdout.on('data', (chunk) => {
+      out += chunk
+    })
+    net.once('error', () => resolve())
+    net.once('close', () => {
+      const pids = new Set()
+      const re = /TCP\s+(\S+):(\d+)\s+\S+\s+LISTENING\s+(\d+)/i
+      for (const line of out.split(/\r?\n/)) {
+        const m = re.exec(line)
+        if (m !== null && Number(m[2]) === port) pids.add(Number(m[3]))
+      }
+      for (const target of pids) {
+        try {
+          process.kill(target)
+        } catch { /* already gone */ }
+      }
+      resolve()
+    })
+  })
+}
+
+/**
  * Make sure the web service answers on `origin`; start `dsh web` hidden when
  * it does not, and poll until it is ready (or a deadline passes).
- * @returns {Promise<{ready: boolean, started: boolean, reason?: string}>}
+ * @returns {Promise<{ready: boolean, started: boolean, child?: object, reason?: string}>}
+ *   `child` is the spawned `dsh web` process when this call started it
+ *   (started === true) — the caller owns its lifecycle (see killProcessTree).
  */
 async function ensureServer(origin, profile) {
   const root = `${origin}/`
@@ -136,10 +251,10 @@ async function ensureServer(origin, profile) {
   const deadline = Date.now() + 30000
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 600))
-    if (await probe(root)) return { ready: true, started: true }
+    if (await probe(root)) return { ready: true, started: true, child }
     if (exited) break
   }
-  return { ready: false, started: true, reason: exited ? 'exited' : 'timeout' }
+  return { ready: false, started: true, reason: exited ? 'exited' : 'timeout', child }
 }
 
 module.exports = {
@@ -149,4 +264,5 @@ module.exports = {
   probe,
   startDshWeb,
   ensureServer,
+  killProcessTree,
 }

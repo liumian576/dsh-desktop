@@ -8,8 +8,11 @@
  *   - the local URL and the underlying `dsh web` invocation are never
  *     rendered anywhere in the UI;
  *   - when the service is not already running (standalone launch), `dsh web`
- *     is started as a detached, console-less child and the shell waits for it
- *     with a friendly splash screen.
+ *     is started as a console-less child (no terminal window on Windows) and
+ *     the shell waits for it with a friendly splash screen;
+ *   - clicking X hides the window to the system tray instead of quitting; the
+ *     app stays resident until 退出 in the tray menu, which also stops the
+ *     `dsh web` child this app started itself (no orphan console/server).
  *
  * All environment-independent logic lives in core.js (unit-tested); this file
  * owns the Electron lifecycle only.
@@ -20,11 +23,11 @@
 
 'use strict'
 
-const { app, BrowserWindow, Menu, ipcMain, session } = require('electron')
+const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, session } = require('electron')
 const { writeFileSync, readFileSync, existsSync, mkdirSync, appendFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { makeIconPng } = require('./icon.js')
-const { parseArgv, normalizeOrigin, ensureServer, DEFAULT_URL } = require('./core.js')
+const { parseArgv, normalizeOrigin, ensureServer, killProcessTree, DEFAULT_URL } = require('./core.js')
 
 const APP_NAME = 'Lei-DeepSeek Harness'
 const APP_ID = 'com.deepseek.dsh-desktop'
@@ -36,6 +39,17 @@ let splashWin = null
 let currentOrigin = DEFAULT_URL
 let iconPath = null
 let recoverAttempts = 0
+
+// System tray: the window's X hides to the tray instead of quitting; the app
+// keeps running until the tray menu's 退出 is used.
+let tray = null
+let isQuitting = false
+let trayHintShown = false
+
+// The `dsh web` child this app started itself (standalone launch). It is
+// killed when the app exits so no console window / orphan server is left
+// behind. Servers that were already running are never touched.
+let managedServer = null
 
 /** ------------------------------------------------------------------ logging */
 
@@ -50,6 +64,85 @@ function appendLog(line) {
     appendFileSync(join(logDir(), 'desktop.log'), `${new Date().toISOString()} ${line}\n`)
   } catch {
     /* logging must never break the app */
+  }
+}
+
+/** ------------------------------------------------------------------ tray */
+
+/** Show / restore / focus the main window (tray click, second instance). */
+function showMainWindow() {
+  if (mainWin === null) return
+  if (mainWin.isMinimized()) mainWin.restore()
+  mainWin.show()
+  mainWin.focus()
+}
+
+/** Port of the target origin (for killing the server this app started). */
+function originPort(origin) {
+  try {
+    return Number(new URL(origin).port || 80)
+  } catch {
+    return 3080
+  }
+}
+
+/** Remember a `dsh web` child this app started, so it dies with the app. */
+function adoptServer(result) {
+  if (result && result.started && result.child) {
+    const child = result.child
+    const port = originPort(currentOrigin)
+    managedServer = { child, port, kill: () => killProcessTree(child, port) }
+    appendLog(`server: managing child pid ${child.pid} (port ${port})`)
+  } else {
+    appendLog('server: reusing an already-running service')
+  }
+}
+
+/**
+ * Create the system tray icon. The X button hides the window here; the tray
+ * menu is the only way to fully quit (besides the OS killing the process).
+ */
+function createTray(title) {
+  if (tray !== null || iconPath === null) return
+  try {
+    tray = new Tray(nativeImage.createFromPath(iconPath))
+    tray.setToolTip(title)
+    const menu = Menu.buildFromTemplate([
+      {
+        label: '显示主窗口',
+        click: showMainWindow,
+      },
+      {
+        label: '退出',
+        click: () => {
+          isQuitting = true
+          app.quit()
+        },
+      },
+    ])
+    tray.setContextMenu(menu)
+    tray.on('click', showMainWindow)
+    tray.on('double-click', showMainWindow)
+    appendLog('tray: created')
+  } catch (error) {
+    appendLog(`tray creation failed: ${String(error)}`)
+    tray = null
+  }
+}
+
+/** One-time balloon telling the user the app is still running in the tray. */
+function notifyFirstHide() {
+  if (trayHintShown || tray === null) return
+  trayHintShown = true
+  try {
+    if (typeof tray.displayBalloon === 'function') {
+      tray.displayBalloon({
+        title: APP_NAME,
+        content: '窗口已最小化到托盘，程序仍在后台运行。点击托盘图标可重新打开，右键可退出。',
+      })
+    }
+  } catch (error) {
+    appendLog(`tray balloon failed: ${String(error)}`)
   }
 }
 
@@ -133,6 +226,7 @@ async function recover(win) {
   try {
     const opts = parseArgv(process.argv.slice(2))
     const result = await ensureServer(currentOrigin, opts.profile)
+    if (result.started) adoptServer(result)
     if (result.ready && !win.isDestroyed() && mainWin === win) {
       win.loadURL(`${currentOrigin}/`)
     }
@@ -177,6 +271,16 @@ function createMainWindow(opts) {
 
   win.on('maximize', () => win.webContents.send('dsh-desktop:maximized', true))
   win.on('unmaximize', () => win.webContents.send('dsh-desktop:maximized', false))
+
+  // X (system title bar or injected chrome) hides to the tray instead of
+  // quitting; the app keeps running until 退出 in the tray menu.
+  win.on('close', (event) => {
+    if (isQuitting) return
+    event.preventDefault()
+    win.hide()
+    notifyFirstHide()
+  })
+
   win.on('closed', () => {
     mainWin = null
   })
@@ -246,6 +350,7 @@ async function boot(opts) {
   const result = await ensureServer(currentOrigin, opts.profile)
   if (result.ready) {
     booting = false
+    if (result.started) adoptServer(result)
     createMainWindow(opts)
     mainWin.loadURL(`${currentOrigin}/`)
     return
@@ -448,11 +553,7 @@ if (!gotLock) {
       currentOrigin = target
       mainWin.loadURL(`${target}/`)
     }
-    if (mainWin !== null) {
-      if (mainWin.isMinimized()) mainWin.restore()
-      mainWin.show()
-      mainWin.focus()
-    }
+    showMainWindow()
   })
 
   app.setName(APP_NAME)
@@ -494,11 +595,13 @@ if (!gotLock) {
 
     registerIpc()
 
-    if (!opts.smokeTest) {
+    if (!opts.smokeTest && !opts.bootstrapTest) {
       Menu.setApplicationMenu(null)
       session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
         callback(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
       })
+      // Tray (X → minimize-to-tray) only in the real app, not in test modes.
+      createTray(opts.title)
     }
 
     // Bootstrap test: run the full boot logic without creating any window.
@@ -510,6 +613,7 @@ if (!gotLock) {
         'DSH_DESKTOP_BOOTSTRAP_OK ' +
           JSON.stringify({ origin: currentOrigin, ready: result.ready, started: result.started, reason: result.reason ?? null }),
       )
+      if (result.started && result.child) await killProcessTree(result.child, originPort(currentOrigin))
       app.exit(result.ready ? 0 : 1)
       return
     }
@@ -524,7 +628,28 @@ if (!gotLock) {
     void boot(opts)
   })
 
+  // The app lives in the tray: closing every window must not quit it. Only a
+  // real quit (tray 退出 / OS shutdown) tears it down.
   app.on('window-all-closed', () => {
-    app.quit()
+    if (isQuitting) app.quit()
+  })
+
+  // Real quit: stop hiding the X, tear down the tray, and kill the `dsh web`
+  // server this app started itself so no console window or orphan process is
+  // left behind. Servers that were already running are untouched.
+  app.on('before-quit', (event) => {
+    isQuitting = true
+    if (tray !== null) {
+      tray.destroy()
+      tray = null
+    }
+    const server = managedServer
+    managedServer = null
+    if (server !== null) {
+      // Keep the app alive until the process tree is actually gone.
+      event.preventDefault()
+      appendLog(`server: stopping self-started dsh web (pid ${server.child.pid})`)
+      server.kill().finally(() => app.exit(0))
+    }
   })
 }

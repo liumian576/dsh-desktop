@@ -58,5 +58,10 @@
     "build:exe": "node scripts/build-exe.mjs",
     "test": "node scripts/self-test.mjs"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liumian576/dsh-desktop.git"
+  },
+  "homepage": "https://github.com/liumian576/dsh-desktop"
 }
