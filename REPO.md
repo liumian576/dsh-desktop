@@ -115,7 +115,8 @@ npm run build:exe
 ```
 
 - 产物：`dist\Lei-DeepSeek-Harness-<版本>.exe`（约 164 MB，自包含 Electron 运行时，目标机器无需装 Node.js）
-- 构建前置：`node_modules` 里需有 electron-builder（`npm install` 过即可）
+- 构建前置：Node.js ≥ 22.19.0（推荐 24.18.0）；`node_modules` 里需有 electron-builder（`npm install` 过即可）
+- ⚠️ **exe 不含插件代码**：`files` 白名单只打壳的 7 个文件（main.js / preload.js / splash.html / core.js / icon.js / package.json / icon.png），`lib/` 不在 exe 里——exe 只是空壳浏览器，内容由它连的 `dsh web` 现场提供。改 `lib/` 刷新页面即生效、改 `desktop/` 重启壳即生效，**都不需要重打 exe**；只有分发 exe 给他人时才需重打
 - 图标：维护 `desktop/icon.png`（**≥256×256**，小于 256 会被打包脚本用默认图覆盖）；运行时优先用它，缺失时才回退 `icon.js` 生成的默认图标
 - 产物形态：exe 只是壳，**不包含 dsh 本体**；运行机器需按第一章装好 dsh
 

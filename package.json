@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.19.0"
   },
   "main": "lib/index.js",
   "exports": {
@@ -50,8 +50,7 @@
     "scripts",
     "cordis.patch.yml",
     "README.md",
-    "README.OVERVIEW.md",
-    "README.zh.md"
+    "README.OVERVIEW.md"
   ],
   "scripts": {
     "start": "node desktop/start.mjs",

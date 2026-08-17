@@ -213,4 +213,7 @@ contextBridge.exposeInMainWorld('dshDesktop', {
     toggleMaximize: () => ipcRenderer.send('dsh-desktop:window-toggle-maximize'),
     close: () => ipcRenderer.send('dsh-desktop:window-close'),
   },
+  // Open the web app in the default browser (round-trip with the web GUI's
+  // 「桌面应用」 entry). The main process resolves the current service origin.
+  openInBrowser: () => ipcRenderer.send('dsh-desktop:open-in-browser'),
 })

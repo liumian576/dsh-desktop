@@ -107,4 +107,27 @@ function makeIconPng(size = 256) {
   return png
 }
 
-module.exports = { makeIconPng }
+/**
+ * Wrap a PNG buffer in a minimal ICO container (single PNG-compressed frame).
+ * Windows prefers ICO for the taskbar/window icons; the 256px frame is stored
+ * as PNG inside the ICO (Vista+ format), no transcoding needed.
+ * @param pngBuffer - a square PNG buffer (ideally 256x256).
+ * @returns an .ico buffer.
+ */
+function makeIconIco(pngBuffer) {
+  const header = Buffer.alloc(22)
+  header.writeUInt16LE(0, 0) // reserved
+  header.writeUInt16LE(1, 2) // type: icon
+  header.writeUInt16LE(1, 4) // count: 1 image
+  header.writeUInt8(0, 6) // width (0 = 256)
+  header.writeUInt8(0, 7) // height (0 = 256)
+  header.writeUInt8(0, 8) // palette
+  header.writeUInt8(0, 9) // reserved
+  header.writeUInt16LE(1, 10) // planes
+  header.writeUInt16LE(32, 12) // bit count
+  header.writeUInt32LE(pngBuffer.length, 14) // bytes in resource
+  header.writeUInt32LE(22, 18) // image data offset (right after the header)
+  return Buffer.concat([header, pngBuffer])
+}
+
+module.exports = { makeIconPng, makeIconIco }

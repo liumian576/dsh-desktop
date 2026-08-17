@@ -23,10 +23,10 @@
 
 'use strict'
 
-const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, session } = require('electron')
+const { app, BrowserWindow, Menu, Tray, nativeImage, ipcMain, session, shell } = require('electron')
 const { writeFileSync, readFileSync, existsSync, mkdirSync, appendFileSync } = require('node:fs')
 const { join } = require('node:path')
-const { makeIconPng } = require('./icon.js')
+const { makeIconPng, makeIconIco } = require('./icon.js')
 const { parseArgv, normalizeOrigin, ensureServer, killProcessTree, DEFAULT_URL } = require('./core.js')
 
 const APP_NAME = 'Lei-DeepSeek Harness'
@@ -38,6 +38,7 @@ let mainWin = null
 let splashWin = null
 let currentOrigin = DEFAULT_URL
 let iconPath = null
+let icoPath = null
 let recoverAttempts = 0
 
 // System tray: the window's X hides to the tray instead of quitting; the app
@@ -160,7 +161,7 @@ function createSplash() {
     fullscreenable: false,
     show: false,
     backgroundColor: '#0a0c12',
-    ...(iconPath ? { icon: iconPath } : {}),
+    ...(iconPath ? { icon: process.platform === 'win32' && icoPath !== null ? icoPath : iconPath } : {}),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: false,
@@ -246,7 +247,7 @@ function createMainWindow(opts) {
     backgroundColor: '#0d1117',
     title: opts.title,
     autoHideMenuBar: true,
-    ...(iconPath ? { icon: iconPath } : {}),
+    ...(iconPath ? { icon: process.platform === 'win32' && icoPath !== null ? icoPath : iconPath } : {}),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -368,6 +369,16 @@ function registerIpc() {
     else mainWin.maximize()
   })
   ipcMain.on('dsh-desktop:window-close', () => mainWin?.close())
+  // Closed loop: from inside the shell, open the web app in the default
+  // browser (the shell's own window.open / navigation hardening does not
+  // apply — this goes through Electron's shell.openExternal).
+  ipcMain.on('dsh-desktop:open-in-browser', () => {
+    try {
+      void shell.openExternal(`${currentOrigin}/`)
+    } catch (error) {
+      appendLog(`open-in-browser failed: ${String(error)}`)
+    }
+  })
   ipcMain.on('dsh-desktop:chrome-count', (_event, count) => {
     appendLog(`chrome-count ${count}`)
   })
@@ -540,6 +551,41 @@ async function dumpDomSummary(win) {
 
 // ------------------------------------------------------------------ lifecycle
 
+/**
+ * Register the AUMID in the Start Menu so Windows shows the app's icon in
+ * the taskbar even in unpackaged (plugin) mode: the taskbar resolves a
+ * window's AUMID to registered shortcuts and uses their icon; without one
+ * it falls back to the executable's icon (electron.exe → Electron logo).
+ * Idempotent — replaced on every launch to refresh the icon.
+ */
+function ensureStartMenuShortcut() {
+  if (process.platform !== 'win32' || icoPath === null) return
+  try {
+    // 'create' (not 'replace' — that op fails in this Electron version) and it
+    // overwrites on subsequent launches, refreshing the icon each time.
+    const dir = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')
+    const path = join(dir, `${APP_NAME}.lnk`)
+    const ok = shell.writeShortcutLink(path, 'create', {
+      target: process.execPath,
+      args: `"${join(__dirname, 'main.js')}"`,
+      cwd: __dirname,
+      icon: icoPath,
+      appUserModelId: APP_ID,
+      description: APP_NAME,
+    })
+    appendLog(`taskbar shortcut ${ok ? 'registered' : 'failed'}: ${path}`)
+  } catch (error) {
+    appendLog(`taskbar shortcut failed: ${String(error)}`)
+  }
+}
+
+// One identity for every launch form (plugin shell, standalone start.mjs,
+// packaged exe): pin a fixed userData path so the single-instance lock below
+// is SHARED across all of them. Without this the plugin shell and the exe
+// each get their own app identity → their own lock → two windows coexist
+// ("每次打开都是新的").
+app.setPath('userData', join(app.getPath('appData'), 'dsh-desktop'))
+
 // Single instance: a second launch focuses the existing window (and switches
 // it to a new origin when the caller passed a different one).
 const gotLock = app.requestSingleInstanceLock()
@@ -566,16 +612,24 @@ if (!gotLock) {
     // Window/taskbar icon: prefer the user's real icon (desktop/icon.png —
     // maintained by hand, e.g. their own PNG copied from build/), falling back
     // to the runtime-generated placeholder only when that file is missing.
+    // On Windows the window/taskbar gets an .ico (PNG-compressed frame) — the
+    // platform reliably picks it up for the taskbar button; the PNG is kept
+    // for the tray icon and non-Windows paths.
     try {
       const dir = join(app.getPath('userData'), 'assets')
       mkdirSync(dir, { recursive: true })
       iconPath = join(dir, 'icon.png')
+      icoPath = join(dir, 'icon.ico')
       const shipped = join(__dirname, 'icon.png')
       if (existsSync(shipped)) {
-        writeFileSync(iconPath, readFileSync(shipped))
-        appendLog('icon: using shipped desktop/icon.png')
+        const png = readFileSync(shipped)
+        writeFileSync(iconPath, png)
+        writeFileSync(icoPath, makeIconIco(png))
+        appendLog('icon: using shipped desktop/icon.png (+ ico)')
       } else {
-        writeFileSync(iconPath, makeIconPng(256))
+        const png = makeIconPng(256)
+        writeFileSync(iconPath, png)
+        writeFileSync(icoPath, makeIconIco(png))
         appendLog('icon: desktop/icon.png missing — generated placeholder')
       }
     } catch (error) {
@@ -600,6 +654,9 @@ if (!gotLock) {
       session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
         callback(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
       })
+      // Taskbar icon source (Windows): register the AUMID shortcut so the
+      // taskbar shows the branded icon even in unpackaged plugin mode.
+      if (process.platform === 'win32') ensureStartMenuShortcut()
       // Tray (X → minimize-to-tray) only in the real app, not in test modes.
       createTray(opts.title)
     }
