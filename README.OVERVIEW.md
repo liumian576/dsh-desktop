@@ -129,7 +129,7 @@ npm run build:exe
 |---|---|
 | 安装包（exe）在哪下载 | [GitHub Release](https://github.com/liumian576/dsh-desktop/releases/latest) 页面，下载 `Lei-DeepSeek-Harness-<版本>.exe`（便携版，免安装） |
 | Electron 下载慢/卡住 | 设镜像后重装：`$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"` |
-| 插件首次点击无反应/提示「未安装桌面运行组件」 | 正在自动补装 Electron（约 1~4 分钟）；失败则手动 `node <profile>\node_modules\electron\install.js` |
+| 插件首次点击无反应/提示「未安装桌面运行组件」 | 首次点击会自动补装 Electron（按钮显示「正在安装桌面组件…」，约 1~4 分钟），完成后自动启动；补装失败（网络/磁盘）时提示设置 `ELECTRON_MIRROR` 镜像，或手动 `node <profile>\node_modules\electron\install.js` |
 | exe 双击后一直转圈/连不上 | 确认 `dsh` 已装（第一章），或 `--url=` 显式指定服务地址 |
 | 窗口顶部被自定义标题栏遮挡 | 设置中关闭「无边框窗口」 |
 

@@ -126,7 +126,7 @@ node "<插件目录>\desktop\start.mjs"
 | 现象 | 解决 |
 |---|---|
 | Electron 下载慢/卡住 | `$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"` 后重装 |
-| 首次点击长时间无反应/提示「未安装桌面运行组件」 | 正在自动补装 Electron（约 1~4 分钟，按钮显示「启动中…」）；补装失败时手动执行 `node <profile>\node_modules\electron\install.js` |
+| 首次点击长时间无反应/提示「未安装桌面运行组件」 | 首次点击会自动补装 Electron（按钮显示「正在安装桌面组件…」，约 1~4 分钟），完成后自动启动；补装失败时提示设置 `ELECTRON_MIRROR` 镜像，或手动执行 `node <profile>\node_modules\electron\install.js` |
 | 缓存目录不可写（`EPERM ...\AppData\Local\electron`） | 设 `$env:electron_config_cache = "<可写目录>"`（**小写**） |
 | 窗口顶部被自定义标题栏遮挡 | 设置中关闭「无边框窗口」回退系统标题栏 |
 
