@@ -1,8 +1,13 @@
+# dependencies & build output
 node_modules/
-.npm-cache/
-.electron-cache/
-.electron-builder-cache/
 dist/
+build/
+
+# unreferenced screenshots
 image/
 
+# npm pack artifacts
+*.tgz
+
+# logs
 *.log

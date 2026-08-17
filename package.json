@@ -44,6 +44,7 @@
     "desktop",
     "assets",
     "scripts",
+    "!scripts/diag-bridge.cjs",
     "cordis.patch.yml",
     "README.md",
     "README.OVERVIEW.md"
