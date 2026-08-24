@@ -101,12 +101,19 @@ function startDshWeb(profile, port) {
   if (port !== undefined && port !== 3080) parts.push('--port', String(port))
   const bin = process.env.DSH_BIN
   const win32 = process.platform === 'win32'
+  // Run the server from DSH_HOME when it is set, so workspace-relative state
+  // (e.g. the skill explorer's project/user skill roots, which resolve
+  // against process.cwd()) lands inside the user's .dsh directory instead of
+  // the desktop app's temporary extraction folder.
+  const dshHome = process.env.DSH_HOME
+  const cwd = typeof dshHome === 'string' && dshHome.trim() !== '' ? dshHome : undefined
   try {
     const child = bin
       ? spawn(process.env.DSH_NODE || 'node', [bin, ...parts], {
           detached: !win32,
           stdio: 'ignore',
           windowsHide: true,
+          cwd,
           env: { ...process.env },
         })
       : spawn(`dsh ${parts.join(' ')}`, {
@@ -114,6 +121,7 @@ function startDshWeb(profile, port) {
           detached: !win32,
           stdio: 'ignore',
           windowsHide: true,
+          cwd,
           env: { ...process.env },
         })
     child.unref()
